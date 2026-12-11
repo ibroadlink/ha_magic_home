@@ -1,6 +1,11 @@
 ```markdown
 # CHANGELOG
 
+## v1.2.2
+### Fixed
+- Lights no longer show as on after Home Assistant or the integration reloads. On setup each light now asks the cloud for its current state and shows it, and stays unknown until a real state is reported, instead of using the online status as the power state.
+- The cloud access token is no longer written to the debug log.
+
 ## v1.2.1
 ### Fixed
 - Fixed the integration failing to set up on newer Home Assistant releases because `UnitOfTemperature` could no longer be imported from the climate component.
