@@ -200,6 +200,8 @@ class Header(BaseModel):
 class Payload(BaseModel):
     status: Optional[int] = None
     type: Optional[str] = None
+    # Properties the cloud filled with defaults because it has no real state.
+    filleddefaults: Optional[List[str]] = None
 
 
 class Event(BaseModel):

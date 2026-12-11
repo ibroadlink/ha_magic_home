@@ -10,7 +10,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .iot.device_class import (Endpoint, Capability)
 
-from .iot.common import control_req
+from .iot.common import control_req, report_state
 
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
@@ -51,15 +51,9 @@ class Light(LightEntity):
         self._entry_id = entry_id
 
         self.device_id = device.endpointId
-        self._is_on = device.isReachable
-        self._attr_is_on = device.isReachable
-        if device.isReachable == False:
-            self._status = "off"
-        else:
-            self._status = "on"
-        _LOGGER.debug(device.isReachable)
-        _LOGGER.debug('status:')
-        _LOGGER.debug(self._status)
+        # Unknown until the cloud reports the real state.
+        self._is_on = None
+        self._attr_is_on = None
 
         self._attr_unique_id = device.endpointId
         self._attr_name = device.friendlyName  #必须使用私有属性 赋值只读
@@ -97,6 +91,62 @@ class Light(LightEntity):
             self._attr_color_mode = ColorMode.BRIGHTNESS
         else:
             self._attr_color_mode = ColorMode.ONOFF
+
+    async def async_added_to_hass(self) -> None:
+        """Query the current state from the cloud once the entity is added."""
+        self.hass.async_create_background_task(
+            self._async_load_state(), f"{DOMAIN} light state {self.device_id}"
+        )
+
+    async def _async_load_state(self) -> None:
+        try:
+            res, res_state = await report_state(self)
+        except Exception:
+            _LOGGER.debug("State query failed for %s", self.device_id, exc_info=True)
+            return
+        if res_state != 0 or res.event.payload.status != 0:
+            return
+
+        defaulted = set(res.event.payload.filleddefaults or [])
+        values = {
+            prop.name: prop.value.value
+            for prop in res.context.properties
+            if prop.name not in defaulted
+        }
+        _LOGGER.debug("Cloud state for %s: %s", self.device_id, values)
+        if not self._apply_state(values):
+            return
+        self.async_write_ha_state()
+
+    def _apply_state(self, values: dict[str, Any]) -> bool:
+        """Apply reported properties; return False if the power state is unknown."""
+        power = values.get("powerState")
+        if power not in ("ON", "OFF"):
+            return False
+        self._is_on = self._attr_is_on = power == "ON"
+
+        modes = self._attr_supported_color_modes
+        brightness = _int_value(values.get("brightness"))
+        if brightness is not None and modes != {ColorMode.ONOFF}:
+            self._attr_brightness = (
+                max(1, round(brightness * 255 / 100)) if brightness > 0 else None
+            )
+
+        colortemp = _int_value(values.get("colortemp"))
+        if colortemp is not None and ColorMode.COLOR_TEMP in modes:
+            colortemp = min(max(colortemp, 0), 100)
+            self._attr_color_temp_kelvin = round(2700 + colortemp * (6500 - 2700) / 100)
+
+        rgb = tuple(_int_value(values.get(name)) for name in ("red", "green", "blue"))
+        if ColorMode.RGB in modes and None not in rgb:
+            self._attr_rgb_color = rgb
+
+        if ColorMode.RGB in modes and ColorMode.COLOR_TEMP in modes:
+            if self._attr_rgb_color in (None, (0, 0, 0)):
+                self._attr_color_mode = ColorMode.COLOR_TEMP
+            else:
+                self._attr_color_mode = ColorMode.RGB
+        return True
 
     async def async_turn_on(self, **kwargs):
         """开启设备"""
@@ -154,3 +204,12 @@ class Light(LightEntity):
     def is_on(self):
         """Return if the light is on."""
         return self._attr_is_on
+
+
+def _int_value(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None

@@ -40,7 +40,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     async_call_later(hass, timedelta(seconds=expires_in), dynamic_task)
     token = entry.data.get("access_token")
 
-    _LOGGER.debug('Family info: %s, %s, %s', family_id, token, cloud_server)
+    _LOGGER.debug('Family info: %s, %s', family_id, cloud_server)
 
     await async_get_devices(hass, token, cloud_server, entry)
 
